@@ -54,10 +54,42 @@ if errorlevel 1 (
     echo ✅ PostgreSQL service is running
 )
 
+REM Create virtual environment if it doesn't exist
+echo.
+echo 🔧 Setting up virtual environment...
+if not exist "venv" (
+    echo Creating virtual environment...
+    python -m venv venv
+    if errorlevel 1 (
+        echo ❌ Failed to create virtual environment
+        pause
+        exit /b 1
+    )
+    echo ✅ Virtual environment created
+) else (
+    echo ✅ Virtual environment already exists
+)
+
+REM Activate virtual environment
+echo.
+echo 🔄 Activating virtual environment...
+call venv\Scripts\activate.bat
+if errorlevel 1 (
+    echo ❌ Failed to activate virtual environment
+    pause
+    exit /b 1
+)
+echo ✅ Virtual environment activated
+
+REM Upgrade pip
+echo.
+echo 📦 Upgrading pip...
+python -m pip install --upgrade pip >nul 2>&1
+
 REM Install Python dependencies
 echo.
 echo 📦 Installing Python dependencies...
-pip install -r requirements.py
+pip install -r requirements.txt
 if errorlevel 1 (
     echo ❌ Failed to install dependencies
     pause
@@ -65,24 +97,30 @@ if errorlevel 1 (
 )
 echo ✅ Dependencies installed
 
-REM Run the Python setup script
+REM Run the Python setup script (if exists)
 echo.
-echo 🐍 Running Django setup...
-python setup_local_postgresql.py
-if errorlevel 1 (
-    echo ❌ Django setup failed
-    pause
-    exit /b 1
+if exist "setup_local_postgresql.py" (
+    echo 🐍 Running Django setup...
+    python setup_local_postgresql.py
+    if errorlevel 1 (
+        echo ❌ Django setup failed
+        pause
+        exit /b 1
+    )
+) else (
+    echo ℹ️  setup_local_postgresql.py not found, skipping...
 )
 
 echo.
 echo 🎉 Setup completed successfully!
 echo.
 echo 📋 Next steps:
-echo 1. Update DB_PASSWORD in .env file with your PostgreSQL password
-echo 2. Create superuser: python manage.py createsuperuser
-echo 3. Populate data: python manage.py populate_initial_data
-echo 4. Start server: python manage.py runserver
+echo 1. Activate venv: call activate_venv.bat (or call venv\Scripts\activate.bat)
+echo 2. Update DB_PASSWORD in .env file with your PostgreSQL password
+echo 3. Run migrations: python manage.py migrate
+echo 4. Create superuser: python manage.py createsuperuser
+echo 5. Populate data: python manage.py populate_initial_data
+echo 6. Start server: python manage.py runserver (or use start.bat)
 echo.
 echo 🌐 Access points:
 echo - Django Admin: http://localhost:8000/admin/

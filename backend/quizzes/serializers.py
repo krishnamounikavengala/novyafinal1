@@ -426,22 +426,22 @@ class MockTestAttemptSubmissionSerializer(serializers.Serializer):
     Serializer for submitting mock test attempts
     """
     # Mock test metadata - matches frontend data structure
-    testType = serializers.CharField(required=False, default='mock_test')
-    subject = serializers.CharField(max_length=100)
+    testType = serializers.CharField(required=False, default='mock_test', allow_blank=True)
+    subject = serializers.CharField(max_length=100, required=False, allow_blank=True)
     chapter = serializers.CharField(max_length=100, required=False, allow_blank=True)
     topic = serializers.CharField(max_length=200, required=False, allow_blank=True)
-    subtopic = serializers.CharField(max_length=200)
-    className = serializers.CharField(max_length=50)
-    difficultyLevel = serializers.ChoiceField(choices=['simple', 'medium', 'hard'], default='simple')
-    language = serializers.CharField(max_length=10, default='English')
+    subtopic = serializers.CharField(max_length=200, required=False, allow_blank=True)
+    className = serializers.CharField(max_length=50, required=False, allow_blank=True)
+    difficultyLevel = serializers.ChoiceField(choices=['simple', 'medium', 'hard'], default='simple', required=False)
+    language = serializers.CharField(max_length=10, default='English', required=False, allow_blank=True)
     
     # Mock test results - matches frontend data structure
-    totalQuestions = serializers.IntegerField()
-    correctAnswers = serializers.IntegerField()
-    wrongAnswers = serializers.IntegerField()
-    unansweredQuestions = serializers.IntegerField()
-    timeTakenSeconds = serializers.IntegerField()
-    score = serializers.FloatField()
+    totalQuestions = serializers.IntegerField(required=False, default=0)
+    correctAnswers = serializers.IntegerField(required=False, default=0)
+    wrongAnswers = serializers.IntegerField(required=False, default=0)
+    unansweredQuestions = serializers.IntegerField(required=False, default=0)
+    timeTakenSeconds = serializers.IntegerField(required=False, default=0)
+    score = serializers.FloatField(required=True)
     
     # Mock test data - matches frontend data structure
     testQuestions = serializers.ListField(child=serializers.DictField(), required=False)

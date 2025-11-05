@@ -4,11 +4,7 @@ from authentication.models import User
 
 class AIStudyPlan(models.Model):
     plan_id = models.AutoField(primary_key=True)
-    student_id = models.ForeignKey(
-        User, 
-        on_delete=models.CASCADE, 
-        db_column='student_id'
-    )
+    student_id = models.IntegerField()  # References student_registration(student_id) - FK constraint handled at DB level
     class_name = models.CharField(max_length=50)
     subject = models.CharField(max_length=100)
     chapter = models.CharField(max_length=200)
@@ -33,11 +29,7 @@ class AIStudyPlan(models.Model):
 
 class AIGeneratedNote(models.Model):
     note_id = models.AutoField(primary_key=True)
-    student_id = models.ForeignKey(
-        User, 
-        on_delete=models.CASCADE, 
-        db_column='student_id'
-    )
+    student_id = models.IntegerField()  # References student_registration(student_id) - FK constraint handled at DB level
     class_name = models.CharField(max_length=50)
     subject = models.CharField(max_length=100)
     chapter = models.CharField(max_length=200)
@@ -62,11 +54,7 @@ class AIGeneratedNote(models.Model):
 
 class ManualNote(models.Model):
     note_id = models.AutoField(primary_key=True)
-    student_id = models.ForeignKey(
-        User, 
-        on_delete=models.CASCADE, 
-        db_column='student_id'
-    )
+    student_id = models.IntegerField()  # References student_registration(student_id) - FK constraint handled at DB level
     class_name = models.CharField(max_length=50)
     subject = models.CharField(max_length=100)
     chapter = models.CharField(max_length=200)
@@ -91,11 +79,7 @@ class ManualNote(models.Model):
 
 class AIChatHistory(models.Model):
     chat_id = models.AutoField(primary_key=True)
-    student_id = models.ForeignKey(
-        User, 
-        on_delete=models.CASCADE, 
-        db_column='student_id'
-    )
+    student_id = models.IntegerField()  # References student_registration(student_id) - FK constraint handled at DB level
     class_name = models.CharField(max_length=50)
     subject = models.CharField(max_length=100)
     chapter = models.CharField(max_length=200)
@@ -118,11 +102,7 @@ class AIChatHistory(models.Model):
 
 class AIInteractionSession(models.Model):
     session_id = models.CharField(max_length=100, primary_key=True)
-    student_id = models.ForeignKey(
-        User, 
-        on_delete=models.CASCADE, 
-        db_column='student_id'
-    )
+    student_id = models.IntegerField()  # References student_registration(student_id) - FK constraint handled at DB level
     class_name = models.CharField(max_length=50)
     subject = models.CharField(max_length=100)
     chapter = models.CharField(max_length=200)
@@ -144,11 +124,7 @@ class AIInteractionSession(models.Model):
 
 class AIFavorite(models.Model):
     favorite_id = models.AutoField(primary_key=True)
-    student_id = models.ForeignKey(
-        User, 
-        on_delete=models.CASCADE, 
-        db_column='student_id'
-    )
+    student_id = models.IntegerField()  # References student_registration(student_id) - FK constraint handled at DB level
     content_type = models.CharField(max_length=50)  # 'study_plan', 'note', 'chat'
     content_id = models.IntegerField()
     favorite_title = models.CharField(max_length=200, null=True, blank=True)
@@ -161,3 +137,28 @@ class AIFavorite(models.Model):
 
     def __str__(self):
         return f"Favorite - {self.content_type} - {self.student_id}"
+
+
+class Calendar(models.Model):
+    calendar_id = models.AutoField(primary_key=True)
+    student_id = models.IntegerField()  # References student_registration(student_id) - FK constraint handled at DB level
+    entry_date = models.DateField()
+    subject = models.CharField(max_length=100)
+    topic = models.CharField(max_length=200)
+    duration = models.CharField(max_length=50, default='60 minutes')
+    class_name = models.CharField(max_length=50, null=True, blank=True)
+    chapter = models.CharField(max_length=200, null=True, blank=True)
+    subtopic = models.CharField(max_length=200, null=True, blank=True)
+    plan_id = models.IntegerField(null=True, blank=True)  # Optional reference to ai_study_plans(plan_id)
+    completed = models.BooleanField(default=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'calendar'
+        verbose_name = 'Calendar Entry'
+        verbose_name_plural = 'Calendar Entries'
+        ordering = ['entry_date', 'created_at']
+
+    def __str__(self):
+        return f"Calendar Entry - {self.subject} - {self.entry_date} - Student {self.student_id}"

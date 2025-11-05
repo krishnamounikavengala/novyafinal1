@@ -20,10 +20,17 @@ def get_student_registration(user):
     try:
         # Check if user is authenticated and has username
         if user and hasattr(user, 'username') and user.username:
-            return StudentRegistration.objects.get(student_username=user.username)
+            try:
+                return StudentRegistration.objects.get(student_username=user.username)
+            except StudentRegistration.DoesNotExist:
+                # Try to find by email as fallback
+                try:
+                    return StudentRegistration.objects.get(student_email=user.email)
+                except StudentRegistration.DoesNotExist:
+                    return None
         else:
             return None
-    except StudentRegistration.DoesNotExist:
+    except Exception:
         return None
 
 def get_chapter_for_subtopic(class_name, subject, subtopic):
@@ -418,7 +425,8 @@ def submit_mock_test_logic(request, validated_data, student_reg):
     import json
     
     # Convert test questions and answers to JSON strings for storage
-    test_questions = validated_data.get('quiz_questions', [])
+    # Handle both 'quiz_questions' and 'test_questions' field names
+    test_questions = validated_data.get('test_questions', validated_data.get('quiz_questions', []))
     user_answers = validated_data.get('user_answers', [])
     
     
@@ -460,27 +468,47 @@ def submit_mock_test_logic(request, validated_data, student_reg):
             class_name = 'Unknown Class'
     
     # Create mock test attempt with all detailed information (same as quiz system)
+    # Handle both 'quiz_type' and 'test_type' field names from serializer
+    quiz_type = validated_data.get('quiz_type', validated_data.get('test_type', 'mock_test'))
+    
+    # Debug logging
+    print(f"📊 Creating mock test attempt with data:")
+    print(f"   subject: {validated_data.get('subject', 'NOT SET')}")
+    print(f"   chapter: {validated_data.get('chapter', 'NOT SET')}")
+    print(f"   topic: {validated_data.get('topic', 'NOT SET')}")
+    print(f"   subtopic: {validated_data.get('subtopic', 'NOT SET')}")
+    print(f"   class_name: {class_name}")
+    print(f"   total_questions: {validated_data.get('total_questions', 'NOT SET')}")
+    print(f"   correct_answers: {validated_data.get('correct_answers', 'NOT SET')}")
+    print(f"   answers_json: {answers_json[:100] if answers_json else 'EMPTY'}...")
+    
     attempt = MockTestAttempt.objects.create(
         test_id=dummy_mock_test,
         student_id=student_reg,
-        score=validated_data['score'],
-        answers_json=answers_json,
-        quiz_type=validated_data.get('quiz_type', 'mock_test'),
-        subject=validated_data.get('subject', ''),
-        chapter=validated_data.get('chapter', ''),
-        topic=validated_data.get('topic', ''),
-        subtopic=validated_data.get('subtopic', ''),
-        class_name=class_name,
-        difficulty_level=validated_data.get('difficulty_level', ''),
-        language=validated_data.get('language', ''),
-        total_questions=validated_data.get('total_questions', 0),
-        correct_answers=validated_data.get('correct_answers', 0),
-        wrong_answers=validated_data.get('wrong_answers', 0),
-        unanswered_questions=validated_data.get('unanswered_questions', 0),
-        time_taken_seconds=validated_data.get('time_taken_seconds', 0),
-        completion_percentage=validated_data['score'],
-        mock_test_data_json=test_data_json
+        score=validated_data.get('score', 0),
+        answers_json=answers_json if answers_json else None,
+        quiz_type=quiz_type,
+        subject=validated_data.get('subject', '') or None,
+        chapter=validated_data.get('chapter', '') or None,
+        topic=validated_data.get('topic', '') or None,
+        subtopic=validated_data.get('subtopic', '') or None,
+        class_name=class_name or None,
+        difficulty_level=validated_data.get('difficulty_level', '') or None,
+        language=validated_data.get('language', '') or None,
+        total_questions=validated_data.get('total_questions', 0) or 0,
+        correct_answers=validated_data.get('correct_answers', 0) or 0,
+        wrong_answers=validated_data.get('wrong_answers', 0) or 0,
+        unanswered_questions=validated_data.get('unanswered_questions', 0) or 0,
+        time_taken_seconds=validated_data.get('time_taken_seconds', 0) or 0,
+        completion_percentage=validated_data.get('score', 0) or 0,
+        mock_test_data_json=test_data_json if test_data_json else None
     )
+    
+    print(f"✅ Mock test attempt created with ID: {attempt.attempt_id}")
+    print(f"   Stored subject: {attempt.subject}")
+    print(f"   Stored chapter: {attempt.chapter}")
+    print(f"   Stored total_questions: {attempt.total_questions}")
+    print(f"   Stored correct_answers: {attempt.correct_answers}")
     
     # Create individual mock test answers for detailed tracking
     for i, (question, answer) in enumerate(zip(test_questions, user_answers)):
@@ -737,6 +765,11 @@ def submit_mock_test_attempt(request):
     """
     import json
     
+    # Debug logging
+    print(f"📥 Received mock test submission request:")
+    print(f"   Data keys: {list(request.data.keys())}")
+    print(f"   Raw data: {request.data}")
+    
     serializer = MockTestAttemptSubmissionSerializer(data=request.data)
     if serializer.is_valid():
         # Get student registration
@@ -749,8 +782,13 @@ def submit_mock_test_attempt(request):
         
         validated_data = serializer.validated_data
         
+        print(f"✅ Serializer validation passed")
+        print(f"   Validated data keys: {list(validated_data.keys())}")
+        print(f"   Validated data: {validated_data}")
+        
         # Convert mock test questions and answers to JSON strings for storage
-        test_questions = validated_data.get('test_questions', [])
+        # Handle both 'quiz_questions' and 'test_questions' field names
+        test_questions = validated_data.get('test_questions', validated_data.get('quiz_questions', []))
         user_answers = validated_data.get('user_answers', [])
         
         test_data_json = json.dumps(test_questions) if test_questions else ''
@@ -782,12 +820,57 @@ def submit_mock_test_attempt(request):
             topic_id=topic
         )
         
-        # Create mock test attempt
+        # Sanitize and validate class_name for mock tests
+        class_name = validated_data.get('class_name', '').strip()
+        if not class_name or class_name == 'undefined' or class_name == 'N/A':
+            # Try to extract class from student registration
+            if hasattr(student_reg, 'class_name') and student_reg.class_name:
+                class_name = student_reg.class_name
+            else:
+                class_name = 'Unknown Class'
+        
+        # Handle both 'quiz_type' and 'test_type' field names from serializer
+        quiz_type = validated_data.get('quiz_type', validated_data.get('test_type', 'mock_test'))
+        
+        # Debug logging
+        print(f"📊 Creating mock test attempt via submit_mock_test_attempt:")
+        print(f"   subject: {validated_data.get('subject', 'NOT SET')}")
+        print(f"   chapter: {validated_data.get('chapter', 'NOT SET')}")
+        print(f"   topic: {validated_data.get('topic', 'NOT SET')}")
+        print(f"   subtopic: {validated_data.get('subtopic', 'NOT SET')}")
+        print(f"   class_name: {class_name}")
+        print(f"   total_questions: {validated_data.get('total_questions', 'NOT SET')}")
+        print(f"   correct_answers: {validated_data.get('correct_answers', 'NOT SET')}")
+        print(f"   answers_json: {answers_json[:100] if answers_json else 'EMPTY'}...")
+        
+        # Create mock test attempt with ALL fields (same as submit_mock_test_logic)
         attempt = MockTestAttempt.objects.create(
             test_id=dummy_mock_test,
             student_id=student_reg,
-            score=validated_data['score']
+            score=validated_data.get('score', 0),
+            answers_json=answers_json if answers_json else None,
+            quiz_type=quiz_type,
+            subject=validated_data.get('subject', '') or None,
+            chapter=validated_data.get('chapter', '') or None,
+            topic=validated_data.get('topic', '') or None,
+            subtopic=validated_data.get('subtopic', '') or None,
+            class_name=class_name or None,
+            difficulty_level=validated_data.get('difficulty_level', '') or None,
+            language=validated_data.get('language', '') or None,
+            total_questions=validated_data.get('total_questions', 0) or 0,
+            correct_answers=validated_data.get('correct_answers', 0) or 0,
+            wrong_answers=validated_data.get('wrong_answers', 0) or 0,
+            unanswered_questions=validated_data.get('unanswered_questions', 0) or 0,
+            time_taken_seconds=validated_data.get('time_taken_seconds', 0) or 0,
+            completion_percentage=validated_data.get('score', 0) or 0,
+            mock_test_data_json=test_data_json if test_data_json else None
         )
+        
+        print(f"✅ Mock test attempt created with ID: {attempt.attempt_id}")
+        print(f"   Stored subject: {attempt.subject}")
+        print(f"   Stored chapter: {attempt.chapter}")
+        print(f"   Stored total_questions: {attempt.total_questions}")
+        print(f"   Stored correct_answers: {attempt.correct_answers}")
         
         # Create individual mock test answers for detailed tracking
         for i, (question, answer) in enumerate(zip(test_questions, user_answers)):
@@ -863,7 +946,16 @@ def submit_mock_test_attempt(request):
             'score': attempt.score
         }, status=status.HTTP_201_CREATED)
     
-    return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+    # Log validation errors for debugging
+    print(f"❌ Validation errors:")
+    print(f"   Serializer errors: {serializer.errors}")
+    print(f"   Request data keys: {list(request.data.keys())}")
+    print(f"   Request data: {request.data}")
+    return Response({
+        'error': 'Validation failed',
+        'details': serializer.errors,
+        'received_data': request.data
+    }, status=status.HTTP_422_UNPROCESSABLE_ENTITY)
 
 
 @api_view(['GET'])
@@ -881,13 +973,9 @@ def get_recent_quiz_attempts(request):
     # Get student registration
     student_reg = get_student_registration(request.user)
     if not student_reg:
-        # For testing without authentication, use the first available student
-        student_reg = StudentRegistration.objects.first()
-        if not student_reg:
-            return Response(
-                {'error': 'No students found in database'}, 
-                status=status.HTTP_404_NOT_FOUND
-            )
+        return Response({
+            'error': 'Student registration not found. Please complete your registration first.'
+        }, status=status.HTTP_404_NOT_FOUND)
     
     # Get both quiz attempts and mock test attempts
     quiz_attempts = QuizAttempt.objects.filter(
@@ -1074,7 +1162,9 @@ def get_student_performance(request):
     # Get student registration
     student_reg = get_student_registration(request.user)
     if not student_reg:
-        return Response({'error': 'Student registration not found'}, status=status.HTTP_404_NOT_FOUND)
+        return Response({
+            'error': 'Student registration not found. Please complete your registration first.'
+        }, status=status.HTTP_404_NOT_FOUND)
     
     # Get all quiz attempts and mock test attempts for this student
     quiz_attempts = QuizAttempt.objects.filter(student_id=student_reg)
@@ -1085,8 +1175,8 @@ def get_student_performance(request):
     total_mock_tests_attempted = mock_test_attempts.count()
     total_attempts = total_quizzes_attempted + total_mock_tests_attempted
     
-    total_questions_answered = sum(attempt.total_questions for attempt in quiz_attempts)
-    total_correct_answers = sum(attempt.correct_answers for attempt in quiz_attempts)
+    total_questions_answered = sum(attempt.total_questions or 0 for attempt in quiz_attempts)
+    total_correct_answers = sum(attempt.correct_answers or 0 for attempt in quiz_attempts)
     
     # Calculate separate average scores for quizzes and mock tests
     quiz_scores = [attempt.score for attempt in quiz_attempts if attempt.score]
@@ -1117,13 +1207,13 @@ def get_student_performance(request):
             }
         
         subject_performance[subject]['total_attempts'] += 1
-        subject_performance[subject]['total_questions'] += attempt.total_questions
-        subject_performance[subject]['correct_answers'] += attempt.correct_answers
+        subject_performance[subject]['total_questions'] += attempt.total_questions or 0
+        subject_performance[subject]['correct_answers'] += attempt.correct_answers or 0
         subject_performance[subject]['total_score'] += attempt.score or 0
     
     # Process mock test attempts
     for attempt in mock_test_attempts:
-        subject = 'Mock Test'  # Mock tests are categorized under "Mock Test" subject
+        subject = attempt.subject or 'Mock Test'  # Use subject from attempt, or default to "Mock Test"
         if subject not in subject_performance:
             subject_performance[subject] = {
                 'total_attempts': 0,
@@ -1133,10 +1223,11 @@ def get_student_performance(request):
             }
         
         subject_performance[subject]['total_attempts'] += 1
-        # For mock tests, we don't have total_questions and correct_answers in the model
-        # So we'll use default values or calculate from related data
-        subject_performance[subject]['total_questions'] += 10  # Default assumption
-        subject_performance[subject]['correct_answers'] += int(attempt.score or 0)  # Use score as correct answers
+        # Use actual values from model, with fallback to defaults
+        total_questions = attempt.total_questions or 50  # Default to 50 for mock tests if not set
+        correct_answers = attempt.correct_answers or int(attempt.score or 0)  # Use correct_answers if available, otherwise use score
+        subject_performance[subject]['total_questions'] += total_questions
+        subject_performance[subject]['correct_answers'] += correct_answers
         subject_performance[subject]['total_score'] += attempt.score or 0
     
     # Calculate average scores for each subject
@@ -1162,8 +1253,8 @@ def get_student_performance(request):
             }
         
         class_performance[class_name]['total_attempts'] += 1
-        class_performance[class_name]['total_questions'] += attempt.total_questions
-        class_performance[class_name]['correct_answers'] += attempt.correct_answers
+        class_performance[class_name]['total_questions'] += attempt.total_questions or 0
+        class_performance[class_name]['correct_answers'] += attempt.correct_answers or 0
         class_performance[class_name]['total_score'] += attempt.score or 0
     
     # Calculate average scores for each class
@@ -1189,8 +1280,8 @@ def get_student_performance(request):
             }
         
         difficulty_performance[difficulty]['total_attempts'] += 1
-        difficulty_performance[difficulty]['total_questions'] += attempt.total_questions
-        difficulty_performance[difficulty]['correct_answers'] += attempt.correct_answers
+        difficulty_performance[difficulty]['total_questions'] += attempt.total_questions or 0
+        difficulty_performance[difficulty]['correct_answers'] += attempt.correct_answers or 0
         difficulty_performance[difficulty]['total_score'] += attempt.score or 0
     
     # Calculate average scores for each difficulty
@@ -1204,8 +1295,8 @@ def get_student_performance(request):
             difficulty_performance[difficulty]['average_score'] = 0
     
     # Calculate mock test specific metrics
-    mock_test_questions_answered = sum(attempt.total_questions for attempt in mock_test_attempts)
-    mock_test_correct_answers = sum(attempt.correct_answers for attempt in mock_test_attempts)
+    mock_test_questions_answered = sum(attempt.total_questions or 0 for attempt in mock_test_attempts)
+    mock_test_correct_answers = sum(attempt.correct_answers or 0 for attempt in mock_test_attempts)
     
     performance_data = {
         'total_quizzes_attempted': total_quizzes_attempted,

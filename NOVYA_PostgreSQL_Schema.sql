@@ -389,6 +389,26 @@ CREATE TABLE ai_favorites (
     FOREIGN KEY (student_id) REFERENCES student_registration(student_id)
 );
 
+-- Calendar (Study Calendar Entries)
+-- Stores individual study plan calendar entries for the Study Calendar widget
+CREATE TABLE calendar (
+    calendar_id SERIAL PRIMARY KEY,
+    student_id INTEGER NOT NULL,
+    entry_date DATE NOT NULL,
+    subject VARCHAR(100) NOT NULL,
+    topic VARCHAR(200) NOT NULL,
+    duration VARCHAR(50) DEFAULT '60 minutes',
+    class_name VARCHAR(50),
+    chapter VARCHAR(200),
+    subtopic VARCHAR(200),
+    plan_id INTEGER, -- Optional reference to ai_study_plans if this entry came from a study plan
+    completed BOOLEAN DEFAULT FALSE,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (student_id) REFERENCES student_registration(student_id),
+    FOREIGN KEY (plan_id) REFERENCES ai_study_plans(plan_id) ON DELETE SET NULL
+);
+
 -- =====================================================
 -- PROGRESS MODULE
 -- =====================================================
@@ -451,8 +471,74 @@ CREATE TABLE careerperformance (
 );
 
 -- =====================================================
+-- REWARDS/COINS MODULE
+-- =====================================================
+
+-- Coin Transactions
+-- Tracks all coin/reward point transactions for users
+CREATE TABLE coin_transaction (
+    transaction_id SERIAL PRIMARY KEY,
+    student_id INTEGER NOT NULL,
+    coins INTEGER NOT NULL,
+    transaction_type VARCHAR(50) NOT NULL, -- 'earned' or 'spent'
+    source VARCHAR(50) NOT NULL, -- 'login', 'quiz', 'mock_test', 'spin_wheel', 'purchase', etc.
+    reason TEXT, -- Description of why coins were earned/spent
+    reference_id INTEGER, -- Reference to related entity (quiz_attempt_id, mock_test_attempt_id, etc.)
+    reference_type VARCHAR(50), -- Type of reference ('quiz_attempt', 'mock_test_attempt', etc.)
+    metadata JSONB, -- Additional data (quiz score, spin wheel result, etc.)
+    balance_after INTEGER NOT NULL, -- User's coin balance after this transaction
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (student_id) REFERENCES student_registration(student_id),
+    CONSTRAINT chk_coin_transaction_type CHECK (transaction_type IN ('earned', 'spent')),
+    CONSTRAINT chk_coin_transaction_positive CHECK (coins > 0)
+);
+
+-- User Coin Balance
+-- Stores current coin balance for each user (optimized for quick access)
+CREATE TABLE user_coin_balance (
+    balance_id SERIAL PRIMARY KEY,
+    student_id INTEGER UNIQUE NOT NULL,
+    total_coins INTEGER DEFAULT 0,
+    total_earned INTEGER DEFAULT 0,
+    total_spent INTEGER DEFAULT 0,
+    last_transaction_at TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (student_id) REFERENCES student_registration(student_id)
+);
+
+-- Student Feedback
+-- Stores feedback from students with rating and comments
+CREATE TABLE student_feedback (
+    feedback_id SERIAL PRIMARY KEY,
+    student_id INTEGER NOT NULL,
+    rating INTEGER NOT NULL, -- 1-5 rating
+    comment TEXT NOT NULL,
+    coins_awarded INTEGER DEFAULT 0, -- Track if coins were awarded (20 for first feedback)
+    reward_received BOOLEAN DEFAULT FALSE, -- Track if one-time reward was received
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (student_id) REFERENCES student_registration(student_id),
+    CONSTRAINT chk_feedback_rating CHECK (rating >= 1 AND rating <= 5)
+);
+
+-- =====================================================
 -- NOTIFICATIONS MODULE
 -- =====================================================
+
+-- Student Notifications (Study Plan Notifications)
+-- Stores notifications related to study plans created for students
+CREATE TABLE student_notifications (
+    notification_id SERIAL PRIMARY KEY,
+    student_id INTEGER NOT NULL,
+    notification_type VARCHAR(50) NOT NULL DEFAULT 'study_plan_created',
+    title VARCHAR(200) NOT NULL,
+    message TEXT NOT NULL,
+    plan_id VARCHAR(200), -- Reference to study plan ID (e.g., "plan_7_Math_Chapter1_...")
+    is_read BOOLEAN DEFAULT FALSE,
+    read_at TIMESTAMP,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (student_id) REFERENCES student_registration(student_id) ON DELETE CASCADE
+);
 
 -- Reviews
 CREATE TABLE review (
@@ -538,6 +624,11 @@ CREATE INDEX idx_manual_notes_student ON manual_notes(student_id);
 CREATE INDEX idx_ai_chat_history_student ON ai_chat_history(student_id);
 CREATE INDEX idx_ai_chat_history_session ON ai_chat_history(session_id);
 
+-- Calendar Indexes
+CREATE INDEX idx_calendar_student ON calendar(student_id);
+CREATE INDEX idx_calendar_date ON calendar(entry_date);
+CREATE INDEX idx_calendar_student_date ON calendar(student_id, entry_date);
+
 -- Authentication Indexes
 CREATE INDEX idx_student_registration_parent_email ON student_registration(parent_email);
 CREATE INDEX idx_parent_student_mapping_parent ON parent_student_mapping(parent_email);
@@ -546,6 +637,21 @@ CREATE INDEX idx_parent_student_mapping_parent ON parent_student_mapping(parent_
 CREATE INDEX idx_quiz_attempt_student ON quiz_attempt(student_id);
 CREATE INDEX idx_quiz_attempt_date ON quiz_attempt(attempted_at);
 CREATE INDEX idx_mock_test_attempt_student ON mock_test_attempt(student_id);
+
+-- Rewards/Coins Indexes
+CREATE INDEX idx_coin_transaction_student ON coin_transaction(student_id);
+CREATE INDEX idx_coin_transaction_date ON coin_transaction(created_at);
+CREATE INDEX idx_coin_transaction_source ON coin_transaction(source);
+CREATE INDEX idx_user_coin_balance_student ON user_coin_balance(student_id);
+
+-- Student Feedback Indexes
+CREATE INDEX idx_student_feedback_student ON student_feedback(student_id);
+CREATE INDEX idx_student_feedback_date ON student_feedback(created_at);
+
+-- Student Notifications Indexes
+CREATE INDEX idx_student_notifications_student ON student_notifications(student_id);
+CREATE INDEX idx_student_notifications_date ON student_notifications(created_at);
+CREATE INDEX idx_student_notifications_read ON student_notifications(is_read);
 
 -- Course Indexes
 CREATE INDEX idx_pdffiles_course_topic ON pdffiles(course_id, topic_id);
@@ -605,12 +711,17 @@ COMMENT ON TABLE manual_notes IS 'Stores manually created notes by students';
 COMMENT ON TABLE ai_chat_history IS 'Stores all AI chat conversations';
 COMMENT ON TABLE ai_interaction_sessions IS 'Groups AI interactions into sessions';
 COMMENT ON TABLE ai_favorites IS 'Stores student favorites for AI content';
+COMMENT ON TABLE calendar IS 'Stores individual study plan calendar entries for the Study Calendar widget';
+COMMENT ON TABLE coin_transaction IS 'Tracks all coin/reward point transactions (earned/spent)';
+COMMENT ON TABLE user_coin_balance IS 'Stores current coin balance for each user (optimized for quick access)';
+COMMENT ON TABLE student_feedback IS 'Stores feedback from students with rating and comments';
+COMMENT ON TABLE student_notifications IS 'Stores study plan notifications for students';
 
 -- =====================================================
 -- SCHEMA COMPLETE
 -- =====================================================
 
--- Total Tables: 25 (Core functionality)
+-- Total Tables: 27 (Core functionality + Rewards/Coins system)
 -- All tables use SERIAL for auto-incrementing IDs
 -- All foreign keys properly defined
 -- Indexes for performance

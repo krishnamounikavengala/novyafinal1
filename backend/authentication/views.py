@@ -7,12 +7,14 @@ from django.contrib.auth import authenticate
 from django.core.mail import send_mail
 from django.conf import settings
 from django.utils.crypto import get_random_string
+from django.utils import timezone
 from datetime import datetime, timedelta
 import uuid
 
 from .models import (
     User, Student, Parent, PasswordResetToken,
-    ParentRegistration, StudentRegistration, ParentStudentMapping, StudentProfile
+    ParentRegistration, StudentRegistration, ParentStudentMapping, StudentProfile,
+    CoinTransaction, UserCoinBalance, StudentFeedback
 )
 from .serializers import (
     UserSerializer, UserRegistrationSerializer, UserLoginSerializer,
@@ -20,7 +22,9 @@ from .serializers import (
     PasswordResetConfirmSerializer, StudentSerializer, ParentSerializer,
     ProfileUpdateSerializer, ParentRegistrationSerializer, StudentRegistrationSerializer,
     ParentStudentMappingSerializer, StudentProfileSerializer,
-    ParentRegistrationCreateSerializer, StudentRegistrationCreateSerializer
+    ParentRegistrationCreateSerializer, StudentRegistrationCreateSerializer,
+    CoinTransactionSerializer, AddCoinTransactionSerializer, UserCoinBalanceSerializer,
+    StudentFeedbackSerializer, StudentFeedbackCreateSerializer
 )
 
 
@@ -57,39 +61,292 @@ class CustomTokenObtainPairView(TokenObtainPairView):
 def register_user(request):
     """
     Register a new user - Creates records in both User table and role-specific registration tables
+    Also handles case where user exists in users table but missing registration record
     """
+    print(f"📥 Registration request received for username: {request.data.get('username', 'N/A')}")
+    print(f"📋 Request data: {request.data}")
+    
+    username = request.data.get('username')
+    email = request.data.get('email')
+    role = request.data.get('role', 'Student')
+    
+    # Check if user already exists in users table
+    existing_user = None
+    try:
+        existing_user = User.objects.get(username=username)
+        print(f"⚠️ User {username} already exists in users table")
+        
+        # Check if student_registration exists for this user
+        if role == 'Student':
+            try:
+                student_reg = StudentRegistration.objects.get(student_username=username)
+                print(f"✅ StudentRegistration already exists for {username}")
+                # User and registration both exist - return error
+                return Response({
+                    'errors': {
+                        'username': ['Username already exists. Please choose a different username.'],
+                        'email': ['Email already registered. Please use a different email.'],
+                    },
+                    'message': 'User already fully registered'
+                }, status=status.HTTP_400_BAD_REQUEST)
+            except StudentRegistration.DoesNotExist:
+                print(f"⚠️ User exists but StudentRegistration missing - will create it")
+                # User exists but student_registration doesn't - we'll create it below
+        elif role == 'Parent':
+            try:
+                parent_reg = ParentRegistration.objects.get(parent_username=username)
+                print(f"✅ ParentRegistration already exists for {username}")
+                # User and registration both exist - return error
+                return Response({
+                    'errors': {
+                        'username': ['Username already exists. Please choose a different username.'],
+                        'email': ['Email already registered. Please use a different email.'],
+                    },
+                    'message': 'User already fully registered'
+                }, status=status.HTTP_400_BAD_REQUEST)
+            except ParentRegistration.DoesNotExist:
+                print(f"⚠️ User exists but ParentRegistration missing - will create it")
+                # User exists but parent_registration doesn't - we'll create it below
+    except User.DoesNotExist:
+        print(f"✅ User {username} does not exist - will create new user")
+        existing_user = None
+    
+    # If user exists but missing registration, create registration record directly
+    if existing_user:
+        print(f"🔧 Completing registration for existing user: {existing_user.username}")
+        
+        if existing_user.role == 'Student':
+            # Create StudentRegistration for existing user
+            try:
+                parent_email = request.data.get('parent_email', '').strip()
+                
+                # Ensure parent exists
+                if not parent_email:
+                    first_parent = ParentRegistration.objects.first()
+                    if first_parent:
+                        parent_email = first_parent.email
+                    else:
+                        # Create default system parent
+                        default_parent = ParentRegistration.objects.create(
+                            email='system@novya.com',
+                            first_name='System',
+                            last_name='Parent',
+                            phone_number=None,
+                            parent_username='system_parent',
+                            parent_password='system'
+                        )
+                        parent_email = default_parent.email
+                
+                # Verify parent exists
+                if not ParentRegistration.objects.filter(email=parent_email).exists():
+                    raise Exception(f"Parent with email {parent_email} does not exist")
+                
+                # Create StudentRegistration
+                student_reg = StudentRegistration.objects.create(
+                    student_username=existing_user.username,
+                    student_email=existing_user.email,
+                    first_name=existing_user.firstname or '',
+                    last_name=existing_user.lastname or '',
+                    phone_number=existing_user.phonenumber or None,
+                    parent_email=parent_email
+                )
+                print(f"✅ Created StudentRegistration for existing user: {student_reg.student_id}")
+                
+                # Create StudentProfile
+                try:
+                    StudentProfile.objects.create(
+                        student_id=student_reg.student_id,
+                        student_username=existing_user.username,
+                        parent_email=parent_email,
+                        grade='',
+                        school='',
+                        course_id=None,
+                        address=''
+                    )
+                    print(f"✅ Created StudentProfile for existing user")
+                except Exception as e:
+                    print(f"⚠️ Warning: Could not create StudentProfile: {e}")
+                
+                # Generate JWT tokens
+                refresh = RefreshToken.for_user(existing_user)
+                
+                return Response({
+                    'message': 'Registration completed successfully for existing user',
+                    'user': UserSerializer(existing_user).data,
+                    'tokens': {
+                        'refresh': str(refresh),
+                        'access': str(refresh.access_token),
+                    }
+                }, status=status.HTTP_201_CREATED)
+                
+            except Exception as e:
+                print(f"❌ Error completing registration for existing user: {e}")
+                import traceback
+                traceback.print_exc()
+                return Response({
+                    'error': f'Failed to complete registration: {str(e)}'
+                }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        elif existing_user.role == 'Parent':
+            # Create ParentRegistration for existing user
+            try:
+                ParentRegistration.objects.create(
+                    email=existing_user.email,
+                    first_name=existing_user.firstname or '',
+                    last_name=existing_user.lastname or '',
+                    phone_number=existing_user.phonenumber or None,
+                    parent_username=existing_user.username,
+                    parent_password=existing_user.password  # Already hashed
+                )
+                print(f"✅ Created ParentRegistration for existing user")
+                
+                # Generate JWT tokens
+                refresh = RefreshToken.for_user(existing_user)
+                
+                return Response({
+                    'message': 'Registration completed successfully for existing user',
+                    'user': UserSerializer(existing_user).data,
+                    'tokens': {
+                        'refresh': str(refresh),
+                        'access': str(refresh.access_token),
+                    }
+                }, status=status.HTTP_201_CREATED)
+                
+            except Exception as e:
+                print(f"❌ Error completing registration for existing user: {e}")
+                import traceback
+                traceback.print_exc()
+                return Response({
+                    'error': f'Failed to complete registration: {str(e)}'
+                }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+    
+    # Normal registration flow for new users
     serializer = UserRegistrationSerializer(data=request.data)
     if serializer.is_valid():
+        print(f"✅ Serializer is valid")
         user = serializer.save()
         
         # Create role-specific records in registration tables (only tables that exist)
         if user.role == 'Student':
-             # For students, we need to handle foreign key constraints
-            parent_email = request.data.get('parent_email', '')
+            # CRITICAL: The database has a FK constraint on parent_email -> parent_registration
+            # We MUST ensure parent_email exists in parent_registration before creating StudentRegistration
             
-            # If parent_email is provided, check if parent exists
+            parent_email = request.data.get('parent_email', '').strip()
+            print(f"📧 Parent email from request: {parent_email}")
+            
+            # Step 1: If parent_email is provided, verify or create it
             if parent_email:
                 try:
                     # Check if parent exists in parent_registration table
                     parent_exists = ParentRegistration.objects.filter(email=parent_email).exists()
                     if not parent_exists:
-                        print(f"⚠️ Parent with email {parent_email} not found. Creating student without parent link.")
-                        parent_email = ''  # Clear parent_email to avoid foreign key constraint
+                        print(f"⚠️ Parent with email {parent_email} not found. Creating parent in parent_registration.")
+                        # Create parent registration if it doesn't exist
+                        try:
+                            # Get parent details from request if available
+                            parent_first_name = request.data.get('parent_first_name', 'Parent') or 'Parent'
+                            parent_last_name = request.data.get('parent_last_name', '') or ''
+                            parent_phone = request.data.get('parent_phone_number') or None
+                            parent_username = request.data.get('parent_username') or f"parent_{user.username}"
+                            
+                            # Create parent registration
+                            placeholder_parent = ParentRegistration.objects.create(
+                                email=parent_email,
+                                first_name=parent_first_name,
+                                last_name=parent_last_name,
+                                phone_number=parent_phone,
+                                parent_username=parent_username,
+                                parent_password='placeholder'  # Placeholder password
+                            )
+                            print(f"✅ Created ParentRegistration for {parent_email}")
+                            
+                            # Also create User record for the parent if it doesn't exist
+                            try:
+                                User.objects.get(email=parent_email)
+                            except User.DoesNotExist:
+                                # Create User for parent
+                                parent_user = User.objects.create_user(
+                                    username=parent_username,
+                                    email=parent_email,
+                                    firstname=parent_first_name,
+                                    lastname=parent_last_name,
+                                    phonenumber=parent_phone,
+                                    role='Parent',
+                                    password='placeholder'
+                                )
+                                print(f"✅ Created User for parent: {parent_user.username}")
+                        except Exception as parent_create_error:
+                            print(f"⚠️ Could not create parent: {parent_create_error}")
+                            # Try to use any existing parent
+                            first_parent = ParentRegistration.objects.first()
+                            if first_parent:
+                                parent_email = first_parent.email
+                                print(f"⚠️ Using existing parent email: {parent_email}")
+                            else:
+                                parent_email = None
                 except Exception as e:
-                    print(f"⚠️ Error checking parent existence: {e}")
-                    parent_email = ''
+                    print(f"⚠️ Error checking parent: {e}")
+                    parent_email = None
+            
+            # Step 2: If no parent_email, find or create a default parent
+            if not parent_email:
+                first_parent = ParentRegistration.objects.first()
+                if first_parent:
+                    parent_email = first_parent.email
+                    print(f"⚠️ No parent provided, using existing parent: {parent_email}")
+                else:
+                    # Create default system parent
+                    print(f"⚠️ No parents exist. Creating default system parent.")
+                    try:
+                        # Check if system parent User exists
+                        system_user, user_created = User.objects.get_or_create(
+                            username='system_parent',
+                            defaults={
+                                'email': 'system@novya.com',
+                                'firstname': 'System',
+                                'lastname': 'Parent',
+                                'role': 'Parent',
+                                'password': 'system'
+                            }
+                        )
+                        
+                        # Create system parent registration
+                        default_parent = ParentRegistration.objects.create(
+                            email='system@novya.com',
+                            first_name='System',
+                            last_name='Parent',
+                            phone_number=None,
+                            parent_username='system_parent',
+                            parent_password='system'
+                        )
+                        parent_email = default_parent.email
+                        print(f"✅ Created default system parent (User + ParentRegistration): {parent_email}")
+                    except Exception as e:
+                        print(f"❌ Failed to create default parent: {e}")
+                        import traceback
+                        traceback.print_exc()
+                        # This is critical - we cannot create StudentRegistration without a parent
+                        raise Exception(f"Cannot create StudentRegistration: No parent exists and cannot create default parent. Error: {e}")
             
             # Create StudentRegistration record (for database compatibility)
+            # At this point, parent_email should be verified to exist in parent_registration
             try:
+                # Final verification: parent MUST exist before creating student
+                if not parent_email:
+                    raise Exception("Cannot create StudentRegistration: parent_email is required but not set")
+                
+                if not ParentRegistration.objects.filter(email=parent_email).exists():
+                    raise Exception(f"Parent with email {parent_email} must exist in parent_registration table. Cannot create StudentRegistration.")
+                
+                print(f"🔍 Creating StudentRegistration with verified parent_email: {parent_email}")
                 student_reg = StudentRegistration.objects.create(
                     student_username=user.username,
                     student_email=user.email,
                     first_name=user.firstname,
                     last_name=user.lastname,
                     phone_number=user.phonenumber,
-                    parent_email=parent_email or 'no-parent@example.com'  # Use default if no parent
+                    parent_email=parent_email  # Use verified parent_email that exists in parent_registration
                 )
-                print(f"✅ Created StudentRegistration for {user.username} with student_id={student_reg.student_id}")
+                print(f"✅ Created StudentRegistration for {user.username} with student_id={student_reg.student_id}, parent_email={student_reg.parent_email}")
                 
                 # Create StudentProfile record (only with fields that exist in database)
                 # Use student_reg.student_id (not user.userid) to satisfy foreign key constraint
@@ -97,7 +354,7 @@ def register_user(request):
                     StudentProfile.objects.create(
                         student_id=student_reg.student_id,  # Use StudentRegistration's student_id
                         student_username=user.username,
-                        parent_email=parent_email or 'no-parent@example.com',
+                        parent_email=student_reg.parent_email,
                         grade='',  # Empty for now
                         school='',  # Empty for now
                         course_id=None,  # Empty for now
@@ -105,10 +362,46 @@ def register_user(request):
                     )
                     print(f"✅ Created StudentProfile for {user.username} with student_id={student_reg.student_id}")
                 except Exception as e:
-                    print(f"❌ Error creating StudentProfile: {e}")
+                    print(f"⚠️ Warning: Error creating StudentProfile: {e}")
+                    import traceback
+                    traceback.print_exc()
+                    # Don't fail registration if profile creation fails - StudentRegistration is created
                     
             except Exception as e:
-                print(f"❌ Error creating StudentRegistration: {e}")
+                print(f"❌ CRITICAL: Error creating StudentRegistration: {e}")
+                import traceback
+                traceback.print_exc()
+                # IMPORTANT: If StudentRegistration creation fails, we need to delete the User
+                # to maintain consistency, OR ensure it gets created properly
+                # For now, let's retry with better error handling
+                try:
+                    # Try one more time with a guaranteed valid parent
+                    print(f"🔄 Retrying StudentRegistration creation with guaranteed parent...")
+                    guaranteed_parent = ParentRegistration.objects.first()
+                    if not guaranteed_parent:
+                        # Create system parent if none exists
+                        guaranteed_parent = ParentRegistration.objects.create(
+                            email='system@novya.com',
+                            first_name='System',
+                            last_name='Parent',
+                            phone_number=None,
+                            parent_username='system_parent',
+                            parent_password='system'
+                        )
+                    
+                    student_reg = StudentRegistration.objects.create(
+                        student_username=user.username,
+                        student_email=user.email,
+                        first_name=user.firstname,
+                        last_name=user.lastname,
+                        phone_number=user.phonenumber,
+                        parent_email=guaranteed_parent.email
+                    )
+                    print(f"✅ Successfully created StudentRegistration on retry: {student_reg.student_id}")
+                except Exception as retry_error:
+                    print(f"❌ Failed to create StudentRegistration even on retry: {retry_error}")
+                    # User is already created - StudentRegistration will be auto-created later when needed
+                    # Don't delete user as it might have been used for other purposes
                 
         elif user.role == 'Parent':
             # Create ParentRegistration record (for database compatibility)
@@ -138,7 +431,56 @@ def register_user(request):
             }
         }, status=status.HTTP_201_CREATED)
     
-    return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+    # Log validation errors for debugging
+    print(f"❌ Serializer validation failed!")
+    print(f"📋 Validation errors: {serializer.errors}")
+    print(f"📋 Request data was: {request.data}")
+    
+    # Show table counts for debugging
+    try:
+        # Note: User, ParentRegistration, StudentRegistration are already imported at top of file
+        print(f"\n📊 Current table row counts:")
+        print(f"  users: {User.objects.count()}")
+        print(f"  parent_registration: {ParentRegistration.objects.count()}")
+        print(f"  student_registration: {StudentRegistration.objects.count()}")
+        
+        # Check if the submitted data exists in any table
+        username = request.data.get('username')
+        email = request.data.get('email')
+        phone = request.data.get('phonenumber')
+        
+        if username:
+            print(f"\n🔍 Checking username '{username}':")
+            print(f"  In users table: {User.objects.filter(username=username).exists()}")
+            print(f"  In parent_registration table: {ParentRegistration.objects.filter(parent_username=username).exists()}")
+            print(f"  In student_registration table: {StudentRegistration.objects.filter(student_username=username).exists()}")
+        
+        if email:
+            print(f"\n🔍 Checking email '{email}':")
+            print(f"  In users table: {User.objects.filter(email=email).exists()}")
+            print(f"  In parent_registration table: {ParentRegistration.objects.filter(email=email).exists()}")
+            print(f"  In student_registration table: {StudentRegistration.objects.filter(student_email=email).exists()}")
+        
+        if phone:
+            print(f"\n🔍 Checking phone '{phone}':")
+            print(f"  In users table: {User.objects.filter(phonenumber=phone).exists()}")
+            print(f"  In parent_registration table: {ParentRegistration.objects.filter(phone_number=phone).exists()}")
+            print(f"  In student_registration table: {StudentRegistration.objects.filter(phone_number=phone).exists()}")
+    except Exception as e:
+        print(f"⚠️ Error checking table counts: {e}")
+    
+    # Add detailed error information
+    error_response = {
+        'errors': serializer.errors,
+        'message': 'Registration failed. Please check the errors below.',
+        'request_data_summary': {
+            'username': request.data.get('username'),
+            'email': request.data.get('email'),
+            'role': request.data.get('role')
+        }
+    }
+    
+    return Response(error_response, status=status.HTTP_400_BAD_REQUEST)
 
 
 @api_view(['GET'])
@@ -1144,3 +1486,534 @@ def update_user_profile(request):
         return Response({
             'error': f'Failed to update profile: {str(e)}'
         }, status=status.HTTP_400_BAD_REQUEST)
+
+
+# =====================================================
+# COIN/REWARDS API ENDPOINTS
+# =====================================================
+
+def get_student_from_request(request):
+    """
+    Helper function to get StudentRegistration from authenticated user.
+    If StudentRegistration doesn't exist, automatically creates it from User record.
+    """
+    try:
+        if not request.user or not request.user.is_authenticated:
+            print("❌ User not authenticated")
+            return None
+        
+        username = request.user.username
+        print(f"🔍 Looking up student with username: {username}")
+        
+        try:
+            student = StudentRegistration.objects.get(student_username=username)
+            print(f"✅ Found student: {student.student_id} - {student.student_username}")
+            return student
+        except StudentRegistration.DoesNotExist:
+            print(f"⚠️ StudentRegistration not found for username: {username}")
+            # Try to find by email if username doesn't match
+            try:
+                student = StudentRegistration.objects.get(student_email=request.user.email)
+                print(f"✅ Found student by email: {student.student_id} - {student.student_email}")
+                return student
+            except StudentRegistration.DoesNotExist:
+                print(f"⚠️ StudentRegistration not found for email: {request.user.email}")
+                
+                # Auto-create StudentRegistration from User record if user is a Student
+                if request.user.role == 'Student':
+                    print(f"🔧 Auto-creating StudentRegistration for user: {username}")
+                    try:
+                        # Get parent_email - must exist in parent_registration table
+                        parent_email = None
+                        try:
+                            # Try to find any existing parent first
+                            first_parent = ParentRegistration.objects.first()
+                            if first_parent:
+                                parent_email = first_parent.email
+                                print(f"  📧 Using existing parent: {parent_email}")
+                            
+                            # If no parents exist, create a default system parent
+                            if not parent_email:
+                                print(f"  ⚠️ No parents exist. Creating default system parent.")
+                                default_parent = ParentRegistration.objects.create(
+                                    email='system@novya.com',
+                                    first_name='System',
+                                    last_name='Parent',
+                                    phone_number=None,
+                                    parent_username='system_parent',
+                                    parent_password='system'  # Placeholder
+                                )
+                                parent_email = default_parent.email
+                                print(f"  ✅ Created default system parent: {parent_email}")
+                        except Exception as e:
+                            print(f"  ⚠️ Error finding/creating parent: {e}")
+                            # If parent creation fails, try to use any existing parent
+                            first_parent = ParentRegistration.objects.first()
+                            if first_parent:
+                                parent_email = first_parent.email
+                        
+                        # Ensure we have a valid parent_email
+                        if not parent_email:
+                            raise Exception("Cannot create StudentRegistration: No valid parent_email available")
+                        
+                        # Verify parent exists before creating
+                        if not ParentRegistration.objects.filter(email=parent_email).exists():
+                            raise Exception(f"Parent with email {parent_email} does not exist")
+                        
+                        # Create StudentRegistration from User data
+                        student = StudentRegistration.objects.create(
+                            student_username=username,
+                            student_email=request.user.email or f"{username}@student.novya.com",
+                            first_name=request.user.firstname or '',
+                            last_name=request.user.lastname or '',
+                            phone_number=request.user.phonenumber or None,
+                            parent_email=parent_email
+                        )
+                        print(f"✅ Auto-created StudentRegistration: {student.student_id} - {student.student_username}, parent_email={parent_email}")
+                        return student
+                    except Exception as e:
+                        print(f"❌ Failed to auto-create StudentRegistration: {e}")
+                        import traceback
+                        traceback.print_exc()
+                        return None
+                else:
+                    print(f"❌ User is not a Student (role: {request.user.role}), cannot create StudentRegistration")
+                    return None
+    except Exception as e:
+        print(f"❌ Error getting student: {e}")
+        import traceback
+        traceback.print_exc()
+        return None
+
+
+@api_view(['POST'])
+@permission_classes([permissions.IsAuthenticated])
+def add_coin_transaction(request):
+    """
+    Add a coin transaction (earn or spend coins)
+    """
+    try:
+        print(f"💰 Add coin transaction request from user: {request.user.username}")
+        student = get_student_from_request(request)
+        if not student:
+            print("❌ Student not found in add_coin_transaction")
+            return Response({
+                'error': 'Student profile not found. Please ensure you are logged in as a student.'
+            }, status=status.HTTP_404_NOT_FOUND)
+        
+        serializer = AddCoinTransactionSerializer(data=request.data)
+        if not serializer.is_valid():
+            print(f"❌ Serializer validation failed: {serializer.errors}")
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+        
+        validated_data = serializer.validated_data
+        coins = validated_data['coins']
+        source = validated_data['source']
+        reason = validated_data.get('reason', '')
+        
+        # Determine transaction type based on coin value
+        # Negative coins = deduction (spent), Positive coins = addition (earned)
+        transaction_type = 'spent' if coins < 0 else 'earned'
+        coins_absolute = abs(coins)  # Use absolute value for tracking
+        
+        print(f"💰 Processing coin transaction: {coins} coins ({transaction_type}) from source: {source}, reason: {reason}, student_id: {student.student_id}")
+        
+        # Get or create user coin balance
+        balance, created = UserCoinBalance.objects.get_or_create(
+            student_id=student,
+            defaults={
+                'total_coins': 0,
+                'total_earned': 0,
+                'total_spent': 0
+            }
+        )
+        
+        # If balance is 0 but there are transactions, recalculate from transactions first
+        if balance.total_coins == 0:
+            transactions = CoinTransaction.objects.filter(student_id=student).order_by('created_at')
+            if transactions.exists():
+                print(f"🔄 Balance is 0 but transactions exist. Recalculating from transactions...")
+                total = 0
+                total_earned = 0
+                total_spent = 0
+                for txn in transactions:
+                    total += txn.coins  # coins can be negative
+                    if txn.transaction_type == 'earned':
+                        total_earned += abs(txn.coins)
+                    else:
+                        total_spent += abs(txn.coins)
+                
+                balance.total_coins = total
+                balance.total_earned = total_earned
+                balance.total_spent = total_spent
+                balance.save()
+                print(f"✅ Balance recalculated: total_coins={balance.total_coins}")
+        
+        print(f"📊 Balance before: total_coins={balance.total_coins}, total_earned={balance.total_earned}, total_spent={balance.total_spent}")
+        
+        # Update balance based on transaction type
+        if transaction_type == 'earned':
+            # Positive coins: add to balance and total_earned
+            balance.total_coins += coins
+            balance.total_earned += coins_absolute
+        else:  # spent (negative coins)
+            # Check if user has sufficient coins
+            if balance.total_coins < coins_absolute:
+                return Response({
+                    'error': f'Insufficient coins. You have {balance.total_coins} coins but need {coins_absolute} coins.'
+                }, status=status.HTTP_400_BAD_REQUEST)
+            # Negative coins: subtract from balance (add negative value) and add to total_spent
+            balance.total_coins += coins  # coins is negative, so this subtracts
+            balance.total_spent += coins_absolute
+        
+        balance.last_transaction_at = timezone.now()
+        balance.save()
+        
+        print(f"📊 Balance after: total_coins={balance.total_coins}, total_earned={balance.total_earned}, total_spent={balance.total_spent}")
+        
+        # Create transaction record
+        # Handle null/empty values properly
+        reference_id = validated_data.get('reference_id') if validated_data.get('reference_id') else None
+        reference_type = validated_data.get('reference_type') if validated_data.get('reference_type') else None
+        reason_text = reason if reason else ''
+        
+        # Store the actual coin value (can be negative for deductions)
+        transaction = CoinTransaction.objects.create(
+            student_id=student,
+            coins=coins,  # Keep original value (can be negative)
+            transaction_type=transaction_type,
+            source=source,
+            reason=reason_text,
+            reference_id=reference_id,
+            reference_type=reference_type,
+            metadata=validated_data.get('metadata'),
+            balance_after=balance.total_coins
+        )
+        
+        print(f"✅ Transaction created: transaction_id={transaction.transaction_id}, balance_after={transaction.balance_after}")
+        
+        return Response({
+            'message': f'Successfully {transaction_type} {coins_absolute} coins',
+            'transaction': CoinTransactionSerializer(transaction).data,
+            'balance': UserCoinBalanceSerializer(balance).data
+        }, status=status.HTTP_201_CREATED)
+        
+    except Exception as e:
+        print(f"❌ Exception in add_coin_transaction: {str(e)}")
+        import traceback
+        traceback.print_exc()
+        return Response({
+            'error': f'Failed to add coin transaction: {str(e)}'
+        }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+
+@api_view(['GET'])
+@permission_classes([permissions.IsAuthenticated])
+def get_coin_balance(request):
+    """
+    Get current coin balance for the authenticated student
+    """
+    try:
+        print(f"🔍 Get coin balance request from user: {request.user.username}")
+        student = get_student_from_request(request)
+        if not student:
+            print("❌ Student not found in get_coin_balance")
+            return Response({
+                'error': 'Student profile not found. Please ensure you are logged in as a student.'
+            }, status=status.HTTP_404_NOT_FOUND)
+        
+        balance, created = UserCoinBalance.objects.get_or_create(
+            student_id=student,
+            defaults={
+                'total_coins': 0,
+                'total_earned': 0,
+                'total_spent': 0
+            }
+        )
+        
+        # If balance is 0 but there are transactions, recalculate from transactions
+        if balance.total_coins == 0:
+            # Check if there are any transactions for this student
+            transactions = CoinTransaction.objects.filter(student_id=student).order_by('created_at')
+            if transactions.exists():
+                # Recalculate balance from transactions
+                print(f"🔄 Recalculating balance from transactions for student {student.student_id}")
+                total = 0
+                total_earned = 0
+                total_spent = 0
+                for txn in transactions:
+                    total += txn.coins  # coins can be negative
+                    if txn.transaction_type == 'earned':
+                        total_earned += abs(txn.coins)
+                    else:
+                        total_spent += abs(txn.coins)
+                
+                balance.total_coins = total
+                balance.total_earned = total_earned
+                balance.total_spent = total_spent
+                balance.save()
+                print(f"✅ Balance recalculated: total_coins={balance.total_coins}")
+        
+        print(f"📊 Balance retrieved: total_coins={balance.total_coins}, student_id={student.student_id}")
+        
+        return Response({
+            'balance': UserCoinBalanceSerializer(balance).data
+        }, status=status.HTTP_200_OK)
+        
+    except Exception as e:
+        print(f"❌ Exception in get_coin_balance: {str(e)}")
+        import traceback
+        traceback.print_exc()
+        return Response({
+            'error': f'Failed to get coin balance: {str(e)}'
+        }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+
+@api_view(['GET'])
+@permission_classes([permissions.IsAuthenticated])
+def get_coin_transactions(request):
+    """
+    Get coin transaction history for the authenticated student
+    """
+    try:
+        student = get_student_from_request(request)
+        if not student:
+            return Response({
+                'error': 'Student profile not found. Please ensure you are logged in as a student.'
+            }, status=status.HTTP_404_NOT_FOUND)
+        
+        # Get limit and offset from query parameters
+        limit = int(request.query_params.get('limit', 50))
+        offset = int(request.query_params.get('offset', 0))
+        
+        # Filter transactions
+        transactions = CoinTransaction.objects.filter(
+            student_id=student
+        ).order_by('-created_at')[offset:offset+limit]
+        
+        total = CoinTransaction.objects.filter(student_id=student).count()
+        
+        return Response({
+            'transactions': CoinTransactionSerializer(transactions, many=True).data,
+            'total': total,
+            'limit': limit,
+            'offset': offset
+        }, status=status.HTTP_200_OK)
+        
+    except Exception as e:
+        return Response({
+            'error': f'Failed to get coin transactions: {str(e)}'
+        }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+
+@api_view(['GET'])
+@permission_classes([permissions.IsAuthenticated])
+def check_daily_login_reward(request):
+    """
+    Check if daily login reward was already given today for the authenticated student
+    """
+    try:
+        student = get_student_from_request(request)
+        if not student:
+            return Response({
+                'error': 'Student profile not found. Please ensure you are logged in as a student.'
+            }, status=status.HTTP_404_NOT_FOUND)
+        
+        # Get today's date in UTC
+        today_start = timezone.now().replace(hour=0, minute=0, second=0, microsecond=0)
+        today_end = today_start + timedelta(days=1)
+        
+        # Check if there's a login reward transaction today
+        has_reward_today = CoinTransaction.objects.filter(
+            student_id=student,
+            source='login',
+            reason__icontains='Daily login reward',
+            created_at__gte=today_start,
+            created_at__lt=today_end
+        ).exists()
+        
+        return Response({
+            'has_reward_today': has_reward_today,
+            'date': timezone.now().date().isoformat()
+        }, status=status.HTTP_200_OK)
+        
+    except Exception as e:
+        return Response({
+            'error': f'Failed to check daily login reward: {str(e)}'
+        }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+
+@api_view(['POST'])
+@permission_classes([permissions.IsAuthenticated])
+def submit_student_feedback(request):
+    """
+    Submit student feedback and award 20 coins for first feedback
+    """
+    try:
+        student = get_student_from_request(request)
+        if not student:
+            return Response({
+                'error': 'Student profile not found. Please ensure you are logged in as a student.'
+            }, status=status.HTTP_404_NOT_FOUND)
+        
+        serializer = StudentFeedbackCreateSerializer(data=request.data)
+        if not serializer.is_valid():
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+        
+        rating = serializer.validated_data['rating']
+        comment = serializer.validated_data.get('comment', '')
+        
+        # Check if student already submitted feedback (to check if reward was given)
+        existing_feedback = StudentFeedback.objects.filter(
+            student_id=student,
+            reward_received=True
+        ).first()
+        
+        is_first_feedback = existing_feedback is None
+        coins_awarded = 20 if is_first_feedback else 0
+        
+        # Create feedback record
+        feedback = StudentFeedback.objects.create(
+            student_id=student,
+            rating=rating,
+            comment=comment,
+            coins_awarded=coins_awarded,
+            reward_received=is_first_feedback
+        )
+        
+        # Award 20 coins if this is the first feedback
+        if is_first_feedback:
+            try:
+                # Get or create user coin balance
+                balance, created = UserCoinBalance.objects.get_or_create(
+                    student_id=student,
+                    defaults={
+                        'total_coins': 0,
+                        'total_earned': 0,
+                        'total_spent': 0
+                    }
+                )
+                
+                # Update balance
+                balance.total_coins += 20
+                balance.total_earned += 20
+                balance.last_transaction_at = timezone.now()
+                balance.save()
+                
+                # Create coin transaction record
+                coin_transaction = CoinTransaction.objects.create(
+                    student_id=student,
+                    coins=20,
+                    transaction_type='earned',
+                    source='feedback',
+                    reason='First feedback submission',
+                    reference_id=feedback.feedback_id,
+                    reference_type='student_feedback',
+                    balance_after=balance.total_coins
+                )
+                
+                print(f"✅ Awarded 20 coins for first feedback submission - Transaction ID: {coin_transaction.transaction_id}")
+            except Exception as e:
+                print(f"⚠️ Warning: Failed to award coins for feedback: {str(e)}")
+                import traceback
+                traceback.print_exc()
+                # Continue even if coin award fails - feedback is still saved
+        
+        return Response({
+            'message': 'Feedback submitted successfully',
+            'feedback': StudentFeedbackSerializer(feedback).data,
+            'coins_awarded': coins_awarded,
+            'is_first_feedback': is_first_feedback
+        }, status=status.HTTP_201_CREATED)
+        
+    except Exception as e:
+        print(f"❌ Exception in submit_student_feedback: {str(e)}")
+        import traceback
+        traceback.print_exc()
+        return Response({
+            'error': f'Failed to submit feedback: {str(e)}'
+        }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+
+@api_view(['GET'])
+@permission_classes([permissions.IsAuthenticated])
+def get_student_feedback_status(request):
+    """
+    Get feedback status for the authenticated student (whether reward was received)
+    """
+    try:
+        student = get_student_from_request(request)
+        if not student:
+            return Response({
+                'error': 'Student profile not found. Please ensure you are logged in as a student.'
+            }, status=status.HTTP_404_NOT_FOUND)
+        
+        # Check if student has submitted feedback with reward
+        feedback_with_reward = StudentFeedback.objects.filter(
+            student_id=student,
+            reward_received=True
+        ).order_by('created_at').first()
+        
+        has_received_reward = feedback_with_reward is not None
+        reward_date = feedback_with_reward.created_at.strftime('%d/%m/%Y') if feedback_with_reward else None
+        
+        # Get latest feedback
+        latest_feedback = StudentFeedback.objects.filter(
+            student_id=student
+        ).order_by('-created_at').first()
+        
+        return Response({
+            'has_received_reward': has_received_reward,
+            'reward_date': reward_date,
+            'latest_feedback': StudentFeedbackSerializer(latest_feedback).data if latest_feedback else None
+        }, status=status.HTTP_200_OK)
+        
+    except Exception as e:
+        return Response({
+            'error': f'Failed to get feedback status: {str(e)}'
+        }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+
+@api_view(['GET'])
+@permission_classes([permissions.IsAuthenticated])
+def check_video_watching_reward(request):
+    """
+    Check if video watching reward was already given for a specific video
+    """
+    try:
+        student = get_student_from_request(request)
+        if not student:
+            return Response({
+                'error': 'Student profile not found. Please ensure you are logged in as a student.'
+            }, status=status.HTTP_404_NOT_FOUND)
+        
+        # Get video identifier from query params
+        class_name = request.query_params.get('class_name', '')
+        subject = request.query_params.get('subject', '')
+        chapter = request.query_params.get('chapter', '')
+        subtopic = request.query_params.get('subtopic', '')
+        
+        if not class_name or not subject or not chapter:
+            return Response({
+                'error': 'Missing required parameters: class_name, subject, chapter'
+            }, status=status.HTTP_400_BAD_REQUEST)
+        
+        # Build video identifier (same format as frontend)
+        video_identifier = f"{class_name}_{subject}_{chapter}_{subtopic or 'main'}"
+        
+        # Check if there's a video watching reward transaction for this video
+        has_reward = CoinTransaction.objects.filter(
+            student_id=student,
+            source='video_watching',
+            reason__icontains=video_identifier
+        ).exists()
+        
+        return Response({
+            'has_reward': has_reward,
+            'video_identifier': video_identifier
+        }, status=status.HTTP_200_OK)
+        
+    except Exception as e:
+        return Response({
+            'error': f'Failed to check video watching reward: {str(e)}'
+        }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)

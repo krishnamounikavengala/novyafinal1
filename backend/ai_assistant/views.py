@@ -9,13 +9,31 @@ from datetime import datetime
 
 from .models import (
     AIStudyPlan, AIGeneratedNote, ManualNote, 
-    AIChatHistory, AIInteractionSession, AIFavorite
+    AIChatHistory, AIInteractionSession, AIFavorite, Calendar
 )
 from .serializers import (
     AIStudyPlanSerializer, AIGeneratedNoteSerializer, ManualNoteSerializer,
-    AIChatHistorySerializer, AIInteractionSessionSerializer, AIFavoriteSerializer
+    AIChatHistorySerializer, AIInteractionSessionSerializer, AIFavoriteSerializer,
+    CalendarSerializer
 )
-from authentication.models import User
+from authentication.models import User, StudentRegistration
+
+
+def get_student_id_from_user(user):
+    """
+    Helper function to get student_id from StudentRegistration for a given User.
+    Returns the student_id from student_registration table.
+    """
+    try:
+        student_reg = StudentRegistration.objects.get(student_username=user.username)
+        return student_reg.student_id
+    except StudentRegistration.DoesNotExist:
+        # Try to find by email as fallback
+        try:
+            student_reg = StudentRegistration.objects.get(student_email=user.email)
+            return student_reg.student_id
+        except StudentRegistration.DoesNotExist:
+            return None
 
 
 @api_view(['POST'])
@@ -25,8 +43,15 @@ def save_ai_study_plan(request):
     Save AI-generated study plan to database
     """
     try:
+        # Get student_id from StudentRegistration (required by database FK constraint)
+        student_id = get_student_id_from_user(request.user)
+        if student_id is None:
+            return Response({
+                'error': 'Student registration not found. Please complete your registration first.'
+            }, status=status.HTTP_404_NOT_FOUND)
+        
         data = request.data.copy()
-        data['student_id'] = request.user.userid
+        data['student_id'] = student_id
         
         # Sanitize and validate data
         data['class_name'] = data.get('class_name', '').strip()
@@ -71,17 +96,26 @@ def save_ai_study_plan(request):
                 'study_plan': AIStudyPlanSerializer(existing_plan).data
             }, status=status.HTTP_200_OK)
         
+        print(f"📝 Attempting to save study plan with data: {data}")
+        print(f"📝 student_id: {data['student_id']} (type: {type(data['student_id'])})")
+        
         serializer = AIStudyPlanSerializer(data=data)
         if serializer.is_valid():
+            print(f"✅ Serializer is valid, saving study plan...")
             study_plan = serializer.save()
+            print(f"✅ Study plan saved successfully! plan_id: {study_plan.plan_id}")
             return Response({
                 'message': 'Study plan saved successfully',
                 'study_plan': AIStudyPlanSerializer(study_plan).data
             }, status=status.HTTP_201_CREATED)
         
+        print(f"❌ Serializer validation failed: {serializer.errors}")
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
     
     except Exception as e:
+        print(f"❌ Exception saving study plan: {e}")
+        import traceback
+        traceback.print_exc()
         return Response({
             'error': f'Failed to save study plan: {str(e)}'
         }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
@@ -94,8 +128,15 @@ def save_ai_generated_note(request):
     Save AI-generated note to database
     """
     try:
+        # Get student_id from StudentRegistration (required by database FK constraint)
+        student_id = get_student_id_from_user(request.user)
+        if student_id is None:
+            return Response({
+                'error': 'Student registration not found. Please complete your registration first.'
+            }, status=status.HTTP_404_NOT_FOUND)
+        
         data = request.data.copy()
-        data['student_id'] = request.user.userid
+        data['student_id'] = student_id
         
         # Sanitize and validate data
         data['class_name'] = data.get('class_name', '').strip()
@@ -133,17 +174,26 @@ def save_ai_generated_note(request):
                 'note': AIGeneratedNoteSerializer(existing_note).data
             }, status=status.HTTP_200_OK)
         
+        print(f"📝 Attempting to save AI note with data: {data}")
+        print(f"📝 student_id: {data['student_id']} (type: {type(data['student_id'])})")
+        
         serializer = AIGeneratedNoteSerializer(data=data)
         if serializer.is_valid():
+            print(f"✅ Serializer is valid, saving AI note...")
             note = serializer.save()
+            print(f"✅ AI note saved successfully! note_id: {note.note_id}")
             return Response({
                 'message': 'AI note saved successfully',
                 'note': AIGeneratedNoteSerializer(note).data
             }, status=status.HTTP_201_CREATED)
         
+        print(f"❌ Serializer validation failed: {serializer.errors}")
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
     
     except Exception as e:
+        print(f"❌ Exception saving AI note: {e}")
+        import traceback
+        traceback.print_exc()
         return Response({
             'error': f'Failed to save AI note: {str(e)}'
         }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
@@ -156,8 +206,15 @@ def save_manual_note(request):
     Save manual note to database
     """
     try:
+        # Get student_id from StudentRegistration (required by database FK constraint)
+        student_id = get_student_id_from_user(request.user)
+        if student_id is None:
+            return Response({
+                'error': 'Student registration not found. Please complete your registration first.'
+            }, status=status.HTTP_404_NOT_FOUND)
+        
         data = request.data.copy()
-        data['student_id'] = request.user.userid
+        data['student_id'] = student_id
         
         # Sanitize and validate data
         data['class_name'] = data.get('class_name', '').strip()
@@ -184,17 +241,26 @@ def save_manual_note(request):
         # Ensure boolean fields are valid
         data['is_important'] = bool(data.get('is_important', False))
         
+        print(f"📝 Attempting to save manual note with data: {data}")
+        print(f"📝 student_id: {data['student_id']} (type: {type(data['student_id'])})")
+        
         serializer = ManualNoteSerializer(data=data)
         if serializer.is_valid():
+            print(f"✅ Serializer is valid, saving manual note...")
             note = serializer.save()
+            print(f"✅ Manual note saved successfully! note_id: {note.note_id}")
             return Response({
                 'message': 'Manual note saved successfully',
                 'note': ManualNoteSerializer(note).data
             }, status=status.HTTP_201_CREATED)
         
+        print(f"❌ Serializer validation failed: {serializer.errors}")
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
     
     except Exception as e:
+        print(f"❌ Exception saving manual note: {e}")
+        import traceback
+        traceback.print_exc()
         return Response({
             'error': f'Failed to save manual note: {str(e)}'
         }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
@@ -207,8 +273,25 @@ def save_chat_message(request):
     Save AI chat message to database
     """
     try:
+        # Get student_id from StudentRegistration (required by database FK constraint)
+        student_id = get_student_id_from_user(request.user)
+        if student_id is None:
+            return Response({
+                'error': 'Student registration not found. Please complete your registration first.'
+            }, status=status.HTTP_404_NOT_FOUND)
+        
+        # Verify that student_id exists in StudentRegistration table
+        try:
+            student_reg = StudentRegistration.objects.get(student_id=student_id)
+            print(f"✅ Verified student_id={student_id} exists in student_registration table")
+        except StudentRegistration.DoesNotExist:
+            print(f"❌ student_id={student_id} does not exist in student_registration table")
+            return Response({
+                'error': f'Student registration not found for student_id={student_id}. Please complete your registration first.'
+            }, status=status.HTTP_404_NOT_FOUND)
+        
         data = request.data.copy()
-        data['student_id'] = request.user.userid
+        data['student_id'] = student_id
         
         # Sanitize and validate data
         data['class_name'] = data.get('class_name', '').strip()
@@ -238,17 +321,38 @@ def save_chat_message(request):
         # Ensure boolean fields are valid
         data['is_favorite'] = bool(data.get('is_favorite', False))
         
+        print(f"📝 Attempting to save chat message with data: {data}")
+        print(f"📝 student_id: {data['student_id']} (type: {type(data['student_id'])})")
+        print(f"📝 Verified student_registration record: student_id={student_reg.student_id}, username={student_reg.student_username}")
+        
         serializer = AIChatHistorySerializer(data=data)
         if serializer.is_valid():
-            chat_message = serializer.save()
-            return Response({
-                'message': 'Chat message saved successfully',
-                'chat_message': AIChatHistorySerializer(chat_message).data
-            }, status=status.HTTP_201_CREATED)
+            print(f"✅ Serializer is valid, saving chat message...")
+            try:
+                chat_message = serializer.save()
+                print(f"✅ Chat message saved successfully! chat_id: {chat_message.chat_id}")
+                return Response({
+                    'message': 'Chat message saved successfully',
+                    'chat_message': AIChatHistorySerializer(chat_message).data
+                }, status=status.HTTP_201_CREATED)
+            except Exception as save_error:
+                print(f"❌ Database save error: {save_error}")
+                import traceback
+                traceback.print_exc()
+                # Check if it's a foreign key constraint violation
+                if 'foreign key constraint' in str(save_error).lower() or 'violates foreign key constraint' in str(save_error).lower():
+                    return Response({
+                        'error': f'Database constraint violation: The student_id={student_id} does not satisfy the foreign key constraint. Please ensure your student registration is complete.'
+                    }, status=status.HTTP_400_BAD_REQUEST)
+                raise
         
+        print(f"❌ Serializer validation failed: {serializer.errors}")
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
     
     except Exception as e:
+        print(f"❌ Exception saving chat message: {e}")
+        import traceback
+        traceback.print_exc()
         return Response({
             'error': f'Failed to save chat message: {str(e)}'
         }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
@@ -265,7 +369,11 @@ def get_study_plans(request):
         subject = request.GET.get('subject')
         chapter = request.GET.get('chapter')
         
-        student_id = request.user.userid
+        student_id = get_student_id_from_user(request.user)
+        if student_id is None:
+            return Response({
+                'error': 'Student registration not found. Please complete your registration first.'
+            }, status=status.HTTP_404_NOT_FOUND)
         queryset = AIStudyPlan.objects.filter(student_id=student_id)
         
         if class_name:
@@ -299,7 +407,11 @@ def get_ai_notes(request):
         subject = request.GET.get('subject')
         chapter = request.GET.get('chapter')
         
-        student_id = request.user.userid
+        student_id = get_student_id_from_user(request.user)
+        if student_id is None:
+            return Response({
+                'error': 'Student registration not found. Please complete your registration first.'
+            }, status=status.HTTP_404_NOT_FOUND)
         queryset = AIGeneratedNote.objects.filter(student_id=student_id)
         
         if class_name:
@@ -333,7 +445,11 @@ def get_manual_notes(request):
         subject = request.GET.get('subject')
         chapter = request.GET.get('chapter')
         
-        student_id = request.user.userid
+        student_id = get_student_id_from_user(request.user)
+        if student_id is None:
+            return Response({
+                'error': 'Student registration not found. Please complete your registration first.'
+            }, status=status.HTTP_404_NOT_FOUND)
         queryset = ManualNote.objects.filter(student_id=student_id)
         
         if class_name:
@@ -368,7 +484,11 @@ def get_chat_history(request):
         chapter = request.GET.get('chapter')
         session_id = request.GET.get('session_id')
         
-        student_id = request.user.userid
+        student_id = get_student_id_from_user(request.user)
+        if student_id is None:
+            return Response({
+                'error': 'Student registration not found. Please complete your registration first.'
+            }, status=status.HTTP_404_NOT_FOUND)
         queryset = AIChatHistory.objects.filter(student_id=student_id)
         
         if class_name:
@@ -400,7 +520,11 @@ def update_manual_note(request, note_id):
     Update a manual note
     """
     try:
-        student_id = request.user.userid
+        student_id = get_student_id_from_user(request.user)
+        if student_id is None:
+            return Response({
+                'error': 'Student registration not found. Please complete your registration first.'
+            }, status=status.HTTP_404_NOT_FOUND)
         note = get_object_or_404(ManualNote, note_id=note_id, student_id=student_id)
         
         data = request.data.copy()
@@ -446,7 +570,11 @@ def delete_manual_note(request, note_id):
     Delete a manual note
     """
     try:
-        student_id = request.user.userid
+        student_id = get_student_id_from_user(request.user)
+        if student_id is None:
+            return Response({
+                'error': 'Student registration not found. Please complete your registration first.'
+            }, status=status.HTTP_404_NOT_FOUND)
         note = get_object_or_404(ManualNote, note_id=note_id, student_id=student_id)
         note.delete()
         
@@ -477,7 +605,11 @@ def toggle_favorite(request):
             }, status=status.HTTP_400_BAD_REQUEST)
         
         # Check if favorite already exists
-        student_id = request.user.userid
+        student_id = get_student_id_from_user(request.user)
+        if student_id is None:
+            return Response({
+                'error': 'Student registration not found. Please complete your registration first.'
+            }, status=status.HTTP_404_NOT_FOUND)
         favorite, created = AIFavorite.objects.get_or_create(
             student_id=student_id,
             content_type=content_type,
@@ -512,7 +644,11 @@ def get_favorites(request):
     Get all favorites for the current user
     """
     try:
-        student_id = request.user.userid
+        student_id = get_student_id_from_user(request.user)
+        if student_id is None:
+            return Response({
+                'error': 'Student registration not found. Please complete your registration first.'
+            }, status=status.HTTP_404_NOT_FOUND)
         queryset = AIFavorite.objects.filter(student_id=student_id).order_by('-created_at')
         serializer = AIFavoriteSerializer(queryset, many=True)
         
@@ -538,7 +674,11 @@ def get_all_notes(request):
         chapter = request.GET.get('chapter')
         
         # Get AI notes
-        student_id = request.user.userid
+        student_id = get_student_id_from_user(request.user)
+        if student_id is None:
+            return Response({
+                'error': 'Student registration not found. Please complete your registration first.'
+            }, status=status.HTTP_404_NOT_FOUND)
         ai_queryset = AIGeneratedNote.objects.filter(student_id=student_id)
         if class_name:
             ai_queryset = ai_queryset.filter(class_name=class_name)
@@ -581,4 +721,222 @@ def get_all_notes(request):
     except Exception as e:
         return Response({
             'error': f'Failed to get all notes: {str(e)}'
+        }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+
+@api_view(['POST'])
+@permission_classes([permissions.IsAuthenticated])
+def save_calendar_entry(request):
+    """
+    Save a single calendar entry (study plan session) to database
+    """
+    try:
+        # Get student_id from StudentRegistration (required by database FK constraint)
+        student_id = get_student_id_from_user(request.user)
+        if student_id is None:
+            return Response({
+                'error': 'Student registration not found. Please complete your registration first.'
+            }, status=status.HTTP_404_NOT_FOUND)
+        
+        # Verify that student_id exists in StudentRegistration table
+        try:
+            student_reg = StudentRegistration.objects.get(student_id=student_id)
+            print(f"✅ Verified student_id={student_id} exists in student_registration table")
+        except StudentRegistration.DoesNotExist:
+            print(f"❌ student_id={student_id} does not exist in student_registration table")
+            return Response({
+                'error': f'Student registration not found for student_id={student_id}. Please complete your registration first.'
+            }, status=status.HTTP_404_NOT_FOUND)
+        
+        data = request.data.copy()
+        data['student_id'] = student_id
+        
+        # Validate entry_date
+        if 'entry_date' not in data or not data['entry_date']:
+            return Response({
+                'error': 'entry_date is required'
+            }, status=status.HTTP_400_BAD_REQUEST)
+        
+        # Sanitize and validate data
+        data['subject'] = data.get('subject', '').strip()
+        data['topic'] = data.get('topic', '').strip()
+        data['duration'] = data.get('duration', '60 minutes').strip()
+        data['class_name'] = data.get('class_name', '').strip() if data.get('class_name') else None
+        data['chapter'] = data.get('chapter', '').strip() if data.get('chapter') else None
+        data['subtopic'] = data.get('subtopic', '').strip() if data.get('subtopic') else None
+        data['plan_id'] = data.get('plan_id') if data.get('plan_id') else None
+        
+        # Handle undefined/null values
+        if not data['subject'] or data['subject'] == 'undefined':
+            data['subject'] = 'Unknown Subject'
+        if not data['topic'] or data['topic'] == 'undefined':
+            data['topic'] = 'Study Session'
+        
+        print(f"📅 Attempting to save calendar entry with data: {data}")
+        print(f"📅 student_id: {data['student_id']} (type: {type(data['student_id'])})")
+        print(f"📅 entry_date: {data['entry_date']}")
+        
+        serializer = CalendarSerializer(data=data)
+        if serializer.is_valid():
+            print(f"✅ Serializer is valid, saving calendar entry...")
+            try:
+                calendar_entry = serializer.save()
+                print(f"✅ Calendar entry saved successfully! calendar_id: {calendar_entry.calendar_id}")
+                return Response({
+                    'message': 'Calendar entry saved successfully',
+                    'calendar_entry': CalendarSerializer(calendar_entry).data
+                }, status=status.HTTP_201_CREATED)
+            except Exception as save_error:
+                print(f"❌ Database save error: {save_error}")
+                import traceback
+                traceback.print_exc()
+                if 'foreign key constraint' in str(save_error).lower() or 'violates foreign key constraint' in str(save_error).lower():
+                    return Response({
+                        'error': f'Database constraint violation: The student_id={student_id} does not satisfy the foreign key constraint. Please ensure your student registration is complete.'
+                    }, status=status.HTTP_400_BAD_REQUEST)
+                raise
+        
+        print(f"❌ Serializer validation failed: {serializer.errors}")
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+    
+    except Exception as e:
+        print(f"❌ Exception saving calendar entry: {e}")
+        import traceback
+        traceback.print_exc()
+        return Response({
+            'error': f'Failed to save calendar entry: {str(e)}'
+        }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+
+@api_view(['POST'])
+@permission_classes([permissions.IsAuthenticated])
+def save_calendar_entries(request):
+    """
+    Save multiple calendar entries at once (for study plan sessions)
+    """
+    try:
+        # Get student_id from StudentRegistration
+        student_id = get_student_id_from_user(request.user)
+        if student_id is None:
+            return Response({
+                'error': 'Student registration not found. Please complete your registration first.'
+            }, status=status.HTTP_404_NOT_FOUND)
+        
+        # Verify that student_id exists
+        try:
+            student_reg = StudentRegistration.objects.get(student_id=student_id)
+        except StudentRegistration.DoesNotExist:
+            return Response({
+                'error': f'Student registration not found for student_id={student_id}. Please complete your registration first.'
+            }, status=status.HTTP_404_NOT_FOUND)
+        
+        # Get entries array from request
+        entries = request.data.get('entries', [])
+        if not entries or not isinstance(entries, list):
+            return Response({
+                'error': 'entries array is required'
+            }, status=status.HTTP_400_BAD_REQUEST)
+        
+        saved_entries = []
+        errors = []
+        
+        for idx, entry_data in enumerate(entries):
+            try:
+                entry_data = entry_data.copy()
+                entry_data['student_id'] = student_id
+                
+                # Validate entry_date
+                if 'entry_date' not in entry_data or not entry_data['entry_date']:
+                    errors.append(f'Entry {idx + 1}: entry_date is required')
+                    continue
+                
+                # Sanitize data
+                entry_data['subject'] = entry_data.get('subject', '').strip()
+                entry_data['topic'] = entry_data.get('topic', '').strip()
+                entry_data['duration'] = entry_data.get('duration', '60 minutes').strip()
+                entry_data['class_name'] = entry_data.get('class_name', '').strip() if entry_data.get('class_name') else None
+                entry_data['chapter'] = entry_data.get('chapter', '').strip() if entry_data.get('chapter') else None
+                entry_data['subtopic'] = entry_data.get('subtopic', '').strip() if entry_data.get('subtopic') else None
+                entry_data['plan_id'] = entry_data.get('plan_id') if entry_data.get('plan_id') else None
+                
+                # Handle undefined/null values
+                if not entry_data['subject'] or entry_data['subject'] == 'undefined':
+                    entry_data['subject'] = 'Unknown Subject'
+                if not entry_data['topic'] or entry_data['topic'] == 'undefined':
+                    entry_data['topic'] = 'Study Session'
+                
+                serializer = CalendarSerializer(data=entry_data)
+                if serializer.is_valid():
+                    calendar_entry = serializer.save()
+                    saved_entries.append(CalendarSerializer(calendar_entry).data)
+                else:
+                    errors.append(f'Entry {idx + 1}: {serializer.errors}')
+            
+            except Exception as e:
+                errors.append(f'Entry {idx + 1}: {str(e)}')
+        
+        return Response({
+            'message': f'Saved {len(saved_entries)} calendar entries',
+            'saved_entries': saved_entries,
+            'errors': errors if errors else None
+        }, status=status.HTTP_201_CREATED if saved_entries else status.HTTP_400_BAD_REQUEST)
+    
+    except Exception as e:
+        print(f"❌ Exception saving calendar entries: {e}")
+        import traceback
+        traceback.print_exc()
+        return Response({
+            'error': f'Failed to save calendar entries: {str(e)}'
+        }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+
+@api_view(['GET'])
+@permission_classes([permissions.IsAuthenticated])
+def get_calendar_entries(request):
+    """
+    Get calendar entries for the authenticated student
+    Optional query parameters:
+    - date: Get entries for a specific date (YYYY-MM-DD)
+    - start_date: Get entries from start_date onwards (YYYY-MM-DD)
+    - end_date: Get entries up to end_date (YYYY-MM-DD)
+    """
+    try:
+        # Get student_id from StudentRegistration
+        student_id = get_student_id_from_user(request.user)
+        if student_id is None:
+            return Response({
+                'error': 'Student registration not found. Please complete your registration first.'
+            }, status=status.HTTP_404_NOT_FOUND)
+        
+        # Get query parameters
+        date = request.query_params.get('date')
+        start_date = request.query_params.get('start_date')
+        end_date = request.query_params.get('end_date')
+        
+        # Build query
+        calendar_entries = Calendar.objects.filter(student_id=student_id)
+        
+        if date:
+            calendar_entries = calendar_entries.filter(entry_date=date)
+        if start_date:
+            calendar_entries = calendar_entries.filter(entry_date__gte=start_date)
+        if end_date:
+            calendar_entries = calendar_entries.filter(entry_date__lte=end_date)
+        
+        # Order by date
+        calendar_entries = calendar_entries.order_by('entry_date', 'created_at')
+        
+        serializer = CalendarSerializer(calendar_entries, many=True)
+        
+        return Response({
+            'calendar_entries': serializer.data,
+            'count': len(serializer.data)
+        }, status=status.HTTP_200_OK)
+    
+    except Exception as e:
+        print(f"❌ Exception getting calendar entries: {e}")
+        import traceback
+        traceback.print_exc()
+        return Response({
+            'error': f'Failed to get calendar entries: {str(e)}'
         }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)

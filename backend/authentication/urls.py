@@ -37,4 +37,17 @@ urlpatterns = [
     path('create-student-profile/', views.create_student_profile, name='create_student_profile'),
     path('child-profile/', views.get_child_profile_for_parent, name='get_child_profile_for_parent'),
     path('parent-profile/', views.get_parent_profile_with_child_address, name='get_parent_profile_with_child_address'),
+    
+    # Coin/Rewards endpoints
+    path('coins/add/', views.add_coin_transaction, name='add_coin_transaction'),
+    path('coins/balance/', views.get_coin_balance, name='get_coin_balance'),
+    path('coins/transactions/', views.get_coin_transactions, name='get_coin_transactions'),
+    path('coins/check-daily-login/', views.check_daily_login_reward, name='check_daily_login_reward'),
+    
+    # Student Feedback endpoints
+    path('feedback/submit/', views.submit_student_feedback, name='submit_student_feedback'),
+    path('feedback/status/', views.get_student_feedback_status, name='get_student_feedback_status'),
+    
+    # Video Watching Reward endpoints
+    path('coins/check-video-reward/', views.check_video_watching_reward, name='check_video_watching_reward'),
 ]

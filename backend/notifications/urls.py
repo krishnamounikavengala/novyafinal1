@@ -16,4 +16,11 @@ urlpatterns = [
     
     # Dashboard
     path('dashboard/', views.get_notification_dashboard, name='notification_dashboard'),
+    
+    # Student Notifications
+    path('student/save/', views.save_student_notification, name='save_student_notification'),
+    path('student/list/', views.get_student_notifications, name='get_student_notifications'),
+    path('student/<int:notification_id>/mark-read/', views.mark_notification_as_read, name='mark_notification_as_read'),
+    path('student/<int:notification_id>/delete/', views.delete_student_notification, name='delete_student_notification'),
+    path('student/clear-all/', views.clear_all_student_notifications, name='clear_all_student_notifications'),
 ]

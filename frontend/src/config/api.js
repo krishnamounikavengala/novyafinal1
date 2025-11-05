@@ -30,6 +30,8 @@ export const API_CONFIG = {
       PROFILE_UPDATE: `${DJANGO_BASE_URL}/auth/profile/update/`,
       CHILD_PROFILE: `${DJANGO_BASE_URL}/auth/child-profile/`,
       PARENT_PROFILE: `${DJANGO_BASE_URL}/auth/parent-profile/`,
+      FEEDBACK_SUBMIT: `${DJANGO_BASE_URL}/auth/feedback/submit/`,
+      FEEDBACK_STATUS: `${DJANGO_BASE_URL}/auth/feedback/status/`,
     },
     
     // Courses

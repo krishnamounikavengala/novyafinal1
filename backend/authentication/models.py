@@ -247,3 +247,85 @@ class PasswordResetToken(models.Model):
         db_table = 'authentication_password_reset_token'
         verbose_name = 'Password Reset Token'
         verbose_name_plural = 'Password Reset Tokens'
+
+
+class CoinTransaction(models.Model):
+    """
+    Coin Transaction model - Tracks all coin/reward point transactions
+    """
+    TRANSACTION_TYPE_CHOICES = [
+        ('earned', 'Earned'),
+        ('spent', 'Spent'),
+    ]
+    
+    transaction_id = models.AutoField(primary_key=True)
+    student_id = models.ForeignKey(StudentRegistration, on_delete=models.CASCADE, db_column='student_id')
+    coins = models.IntegerField()
+    transaction_type = models.CharField(max_length=50, choices=TRANSACTION_TYPE_CHOICES)
+    source = models.CharField(max_length=50)  # 'login', 'quiz', 'mock_test', 'spin_wheel', etc.
+    reason = models.TextField(null=True, blank=True)
+    reference_id = models.IntegerField(null=True, blank=True)  # Reference to quiz_attempt_id, etc.
+    reference_type = models.CharField(max_length=50, null=True, blank=True)  # 'quiz_attempt', 'mock_test_attempt', etc.
+    metadata = models.JSONField(null=True, blank=True)  # Additional data (quiz score, etc.)
+    balance_after = models.IntegerField()
+    created_at = models.DateTimeField(auto_now_add=True)
+    
+    def __str__(self):
+        return f"{self.student_id.student_username} - {self.transaction_type} {self.coins} coins ({self.source})"
+    
+    class Meta:
+        db_table = 'coin_transaction'
+        verbose_name = 'Coin Transaction'
+        verbose_name_plural = 'Coin Transactions'
+        ordering = ['-created_at']
+        indexes = [
+            models.Index(fields=['student_id', 'created_at']),
+            models.Index(fields=['source']),
+        ]
+
+
+class UserCoinBalance(models.Model):
+    """
+    User Coin Balance model - Stores current coin balance for quick access
+    """
+    balance_id = models.AutoField(primary_key=True)
+    student_id = models.OneToOneField(StudentRegistration, on_delete=models.CASCADE, db_column='student_id')
+    total_coins = models.IntegerField(default=0)
+    total_earned = models.IntegerField(default=0)
+    total_spent = models.IntegerField(default=0)
+    last_transaction_at = models.DateTimeField(null=True, blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    
+    def __str__(self):
+        return f"{self.student_id.student_username} - {self.total_coins} coins"
+    
+    class Meta:
+        db_table = 'user_coin_balance'
+        verbose_name = 'User Coin Balance'
+        verbose_name_plural = 'User Coin Balances'
+
+
+class StudentFeedback(models.Model):
+    """
+    Student Feedback model - Stores feedback from students with rating and comments
+    """
+    feedback_id = models.AutoField(primary_key=True)
+    student_id = models.ForeignKey(StudentRegistration, on_delete=models.CASCADE, db_column='student_id')
+    rating = models.IntegerField()  # 1-5 rating
+    comment = models.TextField()
+    coins_awarded = models.IntegerField(default=0)  # Track if coins were awarded (20 for first feedback)
+    reward_received = models.BooleanField(default=False)  # Track if one-time reward was received
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    
+    def __str__(self):
+        return f"{self.student_id.student_username} - Rating: {self.rating} - {self.created_at.strftime('%Y-%m-%d')}"
+    
+    class Meta:
+        db_table = 'student_feedback'
+        verbose_name = 'Student Feedback'
+        verbose_name_plural = 'Student Feedback'
+        ordering = ['-created_at']
+        indexes = [
+            models.Index(fields=['student_id', 'created_at']),
+        ]

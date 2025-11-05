@@ -1,5 +1,5 @@
 from rest_framework import serializers
-from .models import Review, Rating, Report
+from .models import Review, Rating, Report, StudentNotification
 from authentication.models import User
 from courses.models import Course, Topic
 
@@ -54,3 +54,27 @@ class ReportSerializer(serializers.ModelSerializer):
             'reporter_name'
         ]
         read_only_fields = ['report_id', 'created_at', 'resolved_at']
+
+
+class StudentNotificationSerializer(serializers.ModelSerializer):
+    """
+    Serializer for StudentNotification model
+    """
+    class Meta:
+        model = StudentNotification
+        fields = [
+            'notification_id', 'student_id', 'notification_type', 'title',
+            'message', 'plan_id', 'is_read', 'read_at', 'created_at'
+        ]
+        read_only_fields = ['notification_id', 'created_at']
+    
+    def validate(self, data):
+        """Validate notification data"""
+        # Ensure required fields are present
+        if not data.get('title'):
+            raise serializers.ValidationError({'title': 'Title is required'})
+        if not data.get('message'):
+            raise serializers.ValidationError({'message': 'Message is required'})
+        if not data.get('student_id'):
+            raise serializers.ValidationError({'student_id': 'Student ID is required'})
+        return data

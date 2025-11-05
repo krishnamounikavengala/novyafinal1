@@ -180,6 +180,36 @@ class Notification(models.Model):
         verbose_name_plural = 'Notifications'
 
 
+class StudentNotification(models.Model):
+    """
+    Student Notification model for study plan notifications
+    """
+    NOTIFICATION_TYPES = [
+        ('study_plan_created', 'Study Plan Created'),
+        ('study_plan_updated', 'Study Plan Updated'),
+        ('other', 'Other'),
+    ]
+    
+    notification_id = models.AutoField(primary_key=True)
+    student_id = models.IntegerField()  # References student_registration(student_id) - FK constraint handled at DB level
+    notification_type = models.CharField(max_length=50, choices=NOTIFICATION_TYPES, default='study_plan_created')
+    title = models.CharField(max_length=200)
+    message = models.TextField()
+    plan_id = models.CharField(max_length=200, null=True, blank=True)  # Reference to study plan ID
+    is_read = models.BooleanField(default=False)
+    read_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    
+    class Meta:
+        db_table = 'student_notifications'
+        ordering = ['-created_at']
+        verbose_name = 'Student Notification'
+        verbose_name_plural = 'Student Notifications'
+    
+    def __str__(self):
+        return f"Student {self.student_id} - {self.title}"
+
+
 class Announcement(models.Model):
     """
     Announcement model for backward compatibility

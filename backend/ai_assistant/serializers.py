@@ -1,7 +1,7 @@
 from rest_framework import serializers
 from .models import (
     AIStudyPlan, AIGeneratedNote, ManualNote, 
-    AIChatHistory, AIInteractionSession, AIFavorite
+    AIChatHistory, AIInteractionSession, AIFavorite, Calendar
 )
 
 
@@ -197,3 +197,28 @@ class AIFavoriteSerializer(serializers.ModelSerializer):
             'favorite_title', 'created_at'
         ]
         read_only_fields = ['favorite_id', 'created_at']
+
+
+class CalendarSerializer(serializers.ModelSerializer):
+    subject = serializers.CharField(max_length=100)
+    topic = serializers.CharField(max_length=200)
+    duration = serializers.CharField(max_length=50, default='60 minutes')
+    
+    def validate_subject(self, value):
+        if not value or value == 'undefined':
+            return 'Unknown Subject'
+        return value.strip()
+    
+    def validate_topic(self, value):
+        if not value or value == 'undefined':
+            return 'Study Session'
+        return value.strip()
+    
+    class Meta:
+        model = Calendar
+        fields = [
+            'calendar_id', 'student_id', 'entry_date', 'subject', 'topic',
+            'duration', 'class_name', 'chapter', 'subtopic', 'plan_id',
+            'completed', 'created_at', 'updated_at'
+        ]
+        read_only_fields = ['calendar_id', 'created_at', 'updated_at']

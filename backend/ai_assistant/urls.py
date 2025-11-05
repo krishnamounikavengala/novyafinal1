@@ -22,4 +22,9 @@ urlpatterns = [
     # Favorites endpoints
     path('toggle-favorite/', views.toggle_favorite, name='toggle_favorite'),
     path('favorites/', views.get_favorites, name='get_favorites'),
+    
+    # Calendar endpoints
+    path('calendar/save/', views.save_calendar_entry, name='save_calendar_entry'),
+    path('calendar/save-multiple/', views.save_calendar_entries, name='save_calendar_entries'),
+    path('calendar/entries/', views.get_calendar_entries, name='get_calendar_entries'),
 ]
